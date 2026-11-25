@@ -7,28 +7,61 @@ import pandas as pd
 import streamlit as st
 from core import DAYS, KINDS, EXCLUDED, parse_files, lessons_for_weeks, solve_week
 import storage
+import scs
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from urllib.error import URLError
 
 ROOT = Path(__file__).parent
-st.set_page_config(page_title='Ритм · Расписание', page_icon='📅', layout='wide')
-st.markdown('''<style>
-.stApp {background: #101318; color: #edf1f7} h1,h2,h3 {color: #edf1f7}
-[data-testid="stMetric"] {background:#1b2029;border:1px solid #303846;border-radius:14px;padding:16px}
-[data-testid="stSidebar"] {background:#171c24}
-</style>''', unsafe_allow_html=True)
+st.set_page_config(page_title='Ритм · Расписание', page_icon=':material/calendar_month:', layout='wide')
+st.html('<style>' + (ROOT / 'ui.css').read_text() + '</style>')
+st.html('<header class="rh-header"><div><h1>Ритм · расписание занятий</h1>'
+        '<p>Нагрузки, пожелания преподавателей и планирование семестра</p></div>'
+        '<span class="rh-meta">СарФТИ / учебное планирование</span></header>')
+page = st.radio('Раздел', ['Нагрузки', 'Пожелания преподавателей', 'Оптимизация', 'Расписание'],
+                horizontal=True, label_visibility='collapsed', key='page_navigation')
 
 with st.sidebar:
-    st.header('Рабочее пространство')
-    page = st.radio('Раздел', ['Нагрузки', 'Пожелания преподавателей', 'Оптимизация', 'Расписание'])
-    uploads = st.file_uploader('Загрузить CSV вместо встроенных', type='csv', accept_multiple_files=True)
-    st.caption('15 исходных CSV уже включены. Новая загрузка заменяет набор только в текущей сессии.')
+    st.html('<div class="rh-brand"><strong>Параметры семестра</strong><p>Ритм · СарФТИ</p></div>')
+    source = st.radio('Источник нагрузки', ['СарФТИ · SCS', 'CSV-файлы'])
+    refresh = st.button('Обновить с сайта СарФТИ', disabled=source != 'СарФТИ · SCS')
+    uploads = st.file_uploader('Загрузить CSV', type='csv', accept_multiple_files=True) if source == 'CSV-файлы' else []
 
+streams = []
+snapshot_path = ROOT / 'state' / 'scs_snapshot.json'
 try:
-    files = [(f.name, f.getvalue()) for f in uploads] if uploads else [(p.name,p.read_bytes()) for p in sorted((ROOT/'data').glob('*.csv'))]
-    rows, warnings = parse_files(files)
-except (ValueError, UnicodeError) as exc:
+    if source == 'СарФТИ · SCS':
+        snapshot = json.loads(snapshot_path.read_text()) if snapshot_path.exists() else None
+        if refresh or snapshot is None:
+            try:
+                with st.spinner('Получаем нагрузки и объединённые потоки всех групп СарФТИ…'):
+                    updated = scs.fetch_snapshot()
+                    scs.snapshot_rows(updated)
+                    snapshot_path.parent.mkdir(exist_ok=True)
+                    temporary = snapshot_path.with_suffix('.tmp')
+                    temporary.write_text(json.dumps(updated, ensure_ascii=False))
+                    temporary.replace(snapshot_path)
+                    snapshot = updated
+            except (URLError, OSError, ValueError) as exc:
+                if snapshot is None:
+                    raise ValueError(f'Не удалось загрузить данные СарФТИ: {exc}. Повторите обновление или выберите CSV-файлы.') from exc
+                st.warning(f'Сайт недоступен или вернул некорректные данные. Используется сохранённая копия. {exc}')
+        rows, warnings = scs.snapshot_rows(snapshot)
+        streams = snapshot['streams']
+        updated_at = datetime.fromisoformat(snapshot['fetched_at']).astimezone(ZoneInfo('Europe/Moscow')).strftime('%d.%m.%Y %H:%M МСК')
+        st.sidebar.caption(f'Сохранённая копия SCS: {updated_at}. Все группы, оба семестра. Для свежих данных нажмите «Обновить».')
+        st.sidebar.markdown('[Открыть источник СарФТИ](http://scs.sarfti.ru/load/printT)')
+    else:
+        files = [(f.name, f.getvalue()) for f in uploads] if uploads else [(p.name,p.read_bytes()) for p in sorted((ROOT/'data').glob('*.csv'))]
+        if not files:
+            st.info('Загрузите CSV в боковой панели или выберите источник «СарФТИ · SCS».')
+            st.stop()
+        rows, warnings = parse_files(files)
+except (ValueError, UnicodeError, OSError) as exc:
     st.error(str(exc)); st.stop()
 with st.sidebar:
-    semester = st.selectbox('Семестр', sorted({r['Семестр'] for r in rows}))
+    semesters = sorted({r['Семестр'] for r in rows})
+    semester = st.selectbox('Семестр', semesters, index=semesters.index('осень') if 'осень' in semesters else 0)
     weeks = st.number_input('Учебных недель', 1, 30, 16)
     days = st.slider('Дней в неделе', 1, 6, 6)
     periods = st.slider('Пар в день', 1, 8, 6)
@@ -59,20 +92,20 @@ if admin_password:
             st.info('Для вас нет нагрузки в выбранном семестре.'); st.stop()
         page = 'Пожелания преподавателей'
 else:
-    st.sidebar.info('Локальный демонстрационный режим: выбор преподавателя без пароля. Настройка защищённого доступа — в README.')
+    st.sidebar.caption('Локальный режим · без пароля')
 
-if page != 'Пожелания преподавателей':
-    st.title('Ритм')
-    st.subheader('Планирование занятий')
-    st.caption('Учебная нагрузка → пожелания преподавателей → расписание семестра')
-
-fingerprint = hashlib.sha256(json.dumps(["gap-model-v2",selected,prefs,weeks,days,periods,hours],ensure_ascii=False,sort_keys=True).encode()).hexdigest()
-lesson_weeks = lessons_for_weeks(selected, weeks, hours)
+fingerprint = hashlib.sha256(json.dumps(["joint-model-v3",selected,streams,prefs,weeks,days,periods,hours],ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+planning_error = None
+try:
+    lesson_weeks = scs.build_lessons(selected, streams, weeks, hours) if streams else lessons_for_weeks(selected, weeks, hours)
+except ValueError as exc:
+    planning_error = str(exc)
+    lesson_weeks = []
 if page != 'Пожелания преподавателей':
     a,b,c,d = st.columns(4)
     a.metric('Групп',len({r['Группа'] for r in selected}))
     b.metric('Преподавателей',len(teachers))
-    c.metric('Аудиторных часов',sum(r[k] for r in selected for k in KINDS))
+    c.metric('Аудиторных часов',f"{sum(r[k] for r in selected for k in KINDS):,}".replace(',', ' '))
     d.metric('Пожелания заполнены',f'{sum(t in prefs for t in teachers)} / {len(teachers)}')
 
 if page == 'Нагрузки':
@@ -81,7 +114,7 @@ if page == 'Нагрузки':
     group = st.selectbox('Группа', ['Все']+sorted({r['Группа'] for r in selected}))
     table = pd.DataFrame([r for r in selected if group == 'Все' or r['Группа'] == group])
     st.dataframe(table.drop(columns=['id']), hide_index=True, width="stretch")
-    st.caption('Нулевая нагрузка не создаёт занятия. Одинаковые лекции разных групп не объединяются автоматически в потоки.')
+    st.caption('Нулевая нагрузка не создаёт занятия. Для SCS объединённые занятия берутся из списка потоков сайта; для CSV потоки не заданы.')
     with st.expander('Нагрузка вне расчёта пар'):
         st.dataframe(pd.DataFrame([{'Вид':k,'Часы':sum(r[k] for r in selected)} for k in EXCLUDED]),hide_index=True)
     if warnings:
@@ -93,11 +126,10 @@ elif page == 'Пожелания преподавателей':
     teacher = identity or st.selectbox('Преподаватель', teachers)
     existing = prefs.get(teacher,{})
     options = ['Нельзя', 'Нежелательно', 'Можно', 'Удобно']
-    colors = {'Нельзя':'#f26976', 'Нежелательно':'#f0b34e', 'Можно':'#609dff', 'Удобно':'#40cf9b'}
+    colors = {'Нельзя':'#df9292', 'Нежелательно':'#c9ad78', 'Можно':'#a5a5a5', 'Удобно':'#91b9a0'}
     value = dict(existing)
-    st.caption('🔴 Нельзя · 🟡 Нежелательно · 🔵 Можно · 🟢 Удобно. Выберите время и сохраните пожелания.')
+    st.caption('Нельзя · Нежелательно · Можно · Удобно. Выберите время и сохраните пожелания.')
     st.markdown("""<style>
-    .block-container {padding-top:1.5rem;padding-bottom:1rem}
     .st-key-preference_grid {overflow-x:auto;padding:4px 2px 8px}
     .st-key-preference_grid > div {min-width:720px}
     .st-key-preference_grid [data-testid='stHorizontalBlock'] {flex-wrap:nowrap!important;gap:12px!important}
@@ -117,13 +149,13 @@ elif page == 'Пожелания преподавателей':
                     key = 'pref_' + hashlib.sha256(f'{semester}:{teacher}:{day}:{period}'.encode()).hexdigest()[:16]
                     current = st.session_state.get(key, existing.get(f'{day}:{period}', 'Можно'))
                     with st.container(key=key + '_card'):
-                        st.markdown(f"<div style='font-size:11px;border-top:1px solid #303846;padding-top:7px;color:{colors[current]}'>{period+1}-я · {current}</div>", unsafe_allow_html=True)
+                        st.markdown(f"<div style='font-size:11px;border-top:1px solid #3a3a3a;padding-top:7px;color:{colors[current]}'>{period+1}-я · {current}</div>", unsafe_allow_html=True)
                         status = st.select_slider(f'{DAYS[day]}, {period+1}-я пара', options=options,
                             value=existing.get(f'{day}:{period}', 'Можно'), key=key, label_visibility='collapsed')
                         value[f'{day}:{period}'] = status
                         color = colors[status]
                         fill = options.index(status) / 3 * 100
-                        st.markdown(f"<style>.st-key-{key}_card [data-rac]:has(> div > div > input[type='range']) > div:first-child {{background:linear-gradient(to right,{color} {fill}%,#394151 {fill}%)!important;height:6px;border-radius:999px}} .st-key-{key}_card [data-rac]:has(> div > input[type='range']) {{background:#f5f7fa!important;border:2px solid {color};width:14px;height:14px;box-shadow:none}} .st-key-{key}_card [data-baseweb='slider'] div[role='slider'] {{background:{color}!important;width:14px;height:14px}}</style>", unsafe_allow_html=True)
+                        st.markdown(f"<style>.st-key-{key}_card [data-rac]:has(> div > div > input[type='range']) > div:first-child {{background:linear-gradient(to right,{color} {fill}%,#444444 {fill}%)!important;height:6px;border-radius:999px}} .st-key-{key}_card [data-rac]:has(> div > input[type='range']) {{background:#f5f7fa!important;border:2px solid {color};width:14px;height:14px;box-shadow:none}} .st-key-{key}_card [data-baseweb='slider'] div[role='slider'] {{background:{color}!important;width:14px;height:14px}}</style>", unsafe_allow_html=True)
     if st.button('Сохранить пожелания', type='primary'):
         storage.save(teacher,semester,value)
         st.success('Пожелания сохранены в общей базе. При следующем расчёте они будут учтены.')
@@ -137,7 +169,7 @@ elif page == 'Оптимизация':
     col1,col2,col3 = st.columns(3)
     max_daily = col1.number_input('Максимум пар у группы за день',1,8,min(5,periods))
     rooms = col2.number_input('Доступных аудиторий (0 — не учитывать)',0,100,0)
-    seconds = col3.number_input('Лимит поиска на неделю, секунд',1,60,5)
+    seconds = col3.number_input('Лимит поиска на неделю, секунд',1,60,20 if streams else 5)
     st.markdown('#### Штрафы за окна и поздние пары')
     c1,c2,c3 = st.columns(3)
     group_gap_weight = c1.number_input('За слот окна у подгруппы', 0, 2000, 100, step=25)
@@ -147,7 +179,10 @@ elif page == 'Оптимизация':
     st.caption('Аудитории считаются взаимозаменяемыми: типы, вместимость и корпуса не заданы. Укороченное занятие занимает целый слот, но сохраняет фактическое число часов.')
     if not all(t in prefs for t in teachers):
         st.warning('Не все преподаватели заполнили пожелания. Для них любое время считается допустимым.')
-    if st.button('Оптимизировать расписание',type='primary'):
+    st.caption('Рассчитываются совместно все группы выбранного семестра. Потоки SCS занимают один слот преподавателя и аудитории для всех групп участников.')
+    if planning_error:
+        st.error(planning_error)
+    if st.button('Оптимизировать расписание',type='primary', disabled=planning_error is not None):
         all_rows, statuses, failed = [], [], []
         bar = st.progress(0, text='Подготовка модели…')
         for w, lessons in enumerate(lesson_weeks):

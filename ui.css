@@ -1,0 +1,88 @@
+/* HelioGeo reference: deploy/heliogeo-update/src/heliogeo/api/static/index.html.
+   Design review used unslop by Damir Sokolovsky (@heydamir), CC BY 4.0. */
+:root {
+  --rh-bg: #141414;
+  --rh-surface: #1c1c1c;
+  --rh-raised: #242424;
+  --rh-border: #3a3a3a;
+  --rh-strong: #777777;
+  --rh-text: #e6e6e6;
+  --rh-muted: #a5a5a5;
+  --rh-mono: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+}
+html, body, .stApp {
+  background: var(--rh-bg);
+  color: var(--rh-text);
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+[data-testid='stMainBlockContainer'] {max-width: 1440px; padding: 28px 32px 48px;}
+[data-testid='stHeader'] {background: var(--rh-bg);}
+[data-testid='stToolbar'] {visibility: hidden;}
+[data-testid='stSidebar'] {background: var(--rh-surface); border-right: 1px solid var(--rh-border);}
+[data-testid='stSidebar'] > div:first-child {width: 280px;}
+[data-testid='stSidebarUserContent'] {padding: 24px 20px;}
+[data-testid='stVerticalBlock'] {gap: 16px;}
+[data-testid='stSidebar'] [data-testid='stVerticalBlock'] {gap: 12px;}
+h1, h2, h3, h4 {color: var(--rh-text); letter-spacing: 0;}
+h1 {font-size: 22px!important; font-weight: 600!important; padding: 0!important;}
+h2, h3 {font-size: 16px!important; font-weight: 600!important; padding: 8px 0 4px!important;}
+h4 {font-size: 14px!important; font-weight: 600!important;}
+p, label, button, input {font-size: 14px; line-height: 1.5;}
+[data-testid='stCaptionContainer'] {color: var(--rh-muted); font-size: 12px;}
+[data-testid='stCaptionContainer'] p {font-size: 12px; line-height: 1.6;}
+a {color: var(--rh-text)!important; text-underline-offset: 3px;}
+.rh-header {display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:8px 24px; border-bottom:2px solid var(--rh-text); padding-bottom:16px; margin-bottom:4px;}
+.rh-header h1 {margin:0;}
+.rh-header p {margin:4px 0 0; font-size:13px; color:var(--rh-muted);}
+.rh-header .rh-meta {font:12px var(--rh-mono); color:var(--rh-muted);}
+.rh-brand {padding-bottom:16px; border-bottom:1px solid var(--rh-strong); margin-bottom:4px;}
+.rh-brand strong {font-size:17px; font-weight:600;}
+.rh-brand p {margin:4px 0 0; color:var(--rh-muted); font-size:12px;}
+.st-key-page_navigation {border-bottom:1px solid var(--rh-strong); padding-bottom:0; margin-bottom:8px;}
+.st-key-page_navigation [role='radiogroup'] {display:flex; flex-wrap:nowrap; gap:0; overflow-x:auto;}
+.st-key-page_navigation label {padding:8px 16px 10px; margin:0!important; border-bottom:3px solid transparent; white-space:nowrap; flex-shrink:0; cursor:pointer; color:var(--rh-muted);}
+.st-key-page_navigation label:has(input:checked) {border-bottom-color:var(--rh-text); color:var(--rh-text);}
+.st-key-page_navigation label:has(input:focus-visible) {outline:2px solid var(--rh-strong); outline-offset:-2px;}
+.st-key-page_navigation label > div:first-child {display:none;}
+.st-key-page_navigation label p {font-size:13px;}
+.st-key-page_navigation label:has(input:checked) p {font-weight:600;}
+[data-testid='stMetric'] {background:var(--rh-surface); border:1px solid var(--rh-border); border-left:3px solid var(--rh-strong); border-radius:2px; padding:16px;}
+[data-testid='stMetricLabel'] p {font-size:12px; color:var(--rh-muted);}
+[data-testid='stMetricValue'] {font-family:var(--rh-mono); font-size:28px; font-weight:500; font-variant-numeric:tabular-nums;}
+[data-testid='stButton'] button, [data-testid='stDownloadButton'] button {min-height:36px; border:1px solid var(--rh-strong); border-radius:2px; padding:6px 16px; background:var(--rh-surface); color:var(--rh-text); box-shadow:none; transition:background 140ms ease-out,border-color 140ms ease-out;}
+[data-testid='stButton'] button:hover, [data-testid='stDownloadButton'] button:hover {background:var(--rh-raised); border-color:var(--rh-text); color:var(--rh-text);}
+[data-testid='stButton'] button[kind='primary'], [data-testid='stDownloadButton'] button[kind='primary'] {background:var(--rh-text); border-color:var(--rh-text); color:var(--rh-bg);}
+[data-testid='stButton'] button[kind='primary']:hover {background:#fff; color:#141414;}
+button:focus-visible {outline:2px solid var(--rh-text)!important; outline-offset:2px;}
+[data-testid='stNumberInputContainer'], [data-testid='stTextInputRootElement'], [data-testid='stSelectbox'] [data-baseweb='select'] > div {border-radius:2px!important; border-color:var(--rh-strong)!important; background:var(--rh-surface)!important;}
+[data-testid='stAlert'] {background:var(--rh-surface); border:1px dashed var(--rh-strong); border-radius:2px; color:var(--rh-text); padding:12px 16px;}
+[data-testid='stAlertContentInfo'], [data-testid='stAlertContentWarning'], [data-testid='stAlertContentSuccess'] {color:var(--rh-text);}
+[data-testid='stExpander'] > details {border:1px solid var(--rh-border); border-radius:2px; background:var(--rh-surface);}
+[data-testid='stDataFrame'] {border:1px solid var(--rh-border); border-radius:2px; overflow:hidden;}
+[data-testid='stProgress'] [role='progressbar'] {border-radius:0;}
+.st-key-preference_grid {border:1px solid var(--rh-border); background:var(--rh-surface); padding:16px!important; border-radius:2px;}
+@media (max-width: 900px) {
+  [data-testid='stMainBlockContainer'] {padding:24px 16px 40px;}
+  [data-testid='stMetric'] {padding:12px;}
+  [data-testid='stMetricValue'] {font-size:24px;}
+}
+@media (max-width: 620px) {
+  .rh-header {gap:12px;}
+  .rh-header h1 {font-size:20px!important;}
+  .st-key-page_navigation label {padding:8px 12px;}
+}
+@media (prefers-reduced-motion: reduce) {button {transition:none!important;}}
+/* Responsive figures and React Aria controls used by current Streamlit. */
+.st-key-page_navigation {width:100%!important;}
+.st-key-page_navigation label > div > div:first-child:not([data-testid='stMarkdownContainer']) {display:none;}
+.st-key-page_navigation label > div {gap:0;}
+[data-testid='stAlertContainer'] {background:transparent!important; padding:0!important; border-radius:0!important; color:var(--rh-text)!important;}
+[data-testid='stAlert'] p {font-size:13px;}
+[data-testid='stHorizontalBlock']:has([data-testid='stMetric']) {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px;}
+[data-testid='stHorizontalBlock']:has([data-testid='stMetric']) > [data-testid='stColumn'] {width:100%; min-width:0;}
+[data-testid='stSelectbox'] [role='combobox'], [data-testid='stSelectbox'] [data-rac] {border-radius:2px!important;}
+@media (max-width:1100px) {
+  [data-testid='stHorizontalBlock']:has([data-testid='stMetric']) {grid-template-columns:repeat(2,minmax(0,1fr));}
+}
+/* Leave room for Streamlit's sidebar toggle in its fixed header. */
+[data-testid='stMainBlockContainer'] {padding-top:64px;}

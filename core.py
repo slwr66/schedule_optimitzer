@@ -83,9 +83,10 @@ def solve_week(lessons, preferences, days=6, periods=6, max_daily=5, rooms=0, se
                 variables[i,d,p] = x
                 choices.append(x)
                 teachers[lesson['Преподаватель'],d,p].append(x)
-                for subgroup in ([lesson['Подгруппа']] if lesson['Подгруппа'] else [1,2]):
-                    groups[lesson['Группа'],subgroup,d,p].append(x)
-                    daily[lesson['Группа'],subgroup,d].append(x)
+                for member in lesson.get('Участники', [{'Группа': lesson['Группа']}]):
+                    for subgroup in ([lesson['Подгруппа']] if lesson['Подгруппа'] else [1,2]):
+                        groups[member['Группа'],subgroup,d,p].append(x)
+                        daily[member['Группа'],subgroup,d].append(x)
                 room_slots[d,p].append(x)
                 # Preference dominates late-period tie breakers per lesson.
                 costs.append(x * (0 if preference == 'Удобно' else 100 if preference == 'Можно' else 300))
@@ -135,5 +136,6 @@ def solve_week(lessons, preferences, days=6, periods=6, max_daily=5, rooms=0, se
     for (i,d,p), x in variables.items():
         if solver.value(x):
             lesson = lessons[i]
-            output.append({**lesson, 'День':DAYS[d], 'Пара':p+1, 'Предпочтение':preferences.get(lesson['Преподаватель'],{}).get(f'{d}:{p}', 'Можно')})
-    return {'status':name,'rows':output,'objective':solver.objective_value,'bound':solver.best_objective_bound, **{key:sum(solver.value(x) for x in values) for key,values in gap_vars.items()}, 'late_lessons':sum(r['Пара'] > 4 for r in output)}
+            for member in lesson.get('Участники', [{}]):
+                output.append({**lesson, **member, 'День':DAYS[d], 'Пара':p+1, 'Предпочтение':preferences.get(lesson['Преподаватель'],{}).get(f'{d}:{p}', 'Можно')})
+    return {'status':name,'rows':output,'objective':solver.objective_value,'bound':solver.best_objective_bound, **{key:sum(solver.value(x) for x in values) for key,values in gap_vars.items()}, 'late_lessons':len({r['id'] for r in output if r['Пара'] > 4})}
