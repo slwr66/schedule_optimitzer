@@ -74,3 +74,49 @@ def test_gap_counts_empty_slots_not_breaks():
     pref={'T':{'0:0':'Удобно','0:1':'Нельзя','0:2':'Нельзя','0:3':'Удобно'}}
     r=solve_week([lesson(),lesson('b')],pref,days=1,periods=4)
     assert r['teacher_gaps']==2 and r['group_gaps']==4
+
+
+def test_capacity_diagnostics_count_teacher_and_preferences():
+    lessons = [lesson(str(i), group=f'G{i}') for i in range(3)]
+    errors = planning_conflicts(lessons, {'T': {'0:1': 'Нельзя'}}, days=1, periods=3)
+    assert len(errors) == 1
+    assert 'Преподаватель T: нужно 3 пар, доступно 2' in errors[0]
+    result = solve_week(lessons, {}, days=1, periods=2)
+    assert result['status'] == 'INFEASIBLE'
+    assert 'Преподаватель T' in result['error']
+
+
+def test_capacity_joint_class_counts_teacher_and_room_once():
+    joint = {**lesson(), 'Участники': [{'Группа': 'G'}, {'Группа': 'H'}]}
+    assert planning_conflicts([joint], {}, days=1, periods=1, rooms=1) == []
+    other = lesson('b', teacher='U', group='H')
+    errors = planning_conflicts([joint, other], {}, days=1, periods=2, max_daily=1)
+    assert any('Группа H' in message for message in errors)
+
+
+def test_capacity_room_limit():
+    lessons = [lesson(), lesson('b', teacher='U', group='H')]
+    assert any('Аудитории' in message for message in planning_conflicts(lessons, {}, days=1, periods=1, rooms=1))
+
+
+def test_saved_schedule_requires_matching_inputs(tmp_path, monkeypatch):
+    import storage
+    monkeypatch.setattr(storage, 'DB', tmp_path / 'preferences.db')
+    result = {'fingerprint': 'current', 'failed': [], 'rows': [], 'statuses': [], 'semester': 'осень', 'settings': {}}
+    storage.save_schedule(result)
+    assert storage.load_schedule('current') == result
+    assert storage.load_schedule('changed') is None
+    storage.save_schedule({**result, 'failed': ['week failed']})
+    assert storage.load_schedule('current') == result
+
+
+def test_saved_schedules_for_both_semesters_are_retained(tmp_path, monkeypatch):
+    import storage
+    monkeypatch.setattr(storage, 'DB', tmp_path / 'preferences.db')
+    base = {'failed': [], 'rows': [], 'statuses': [], 'settings': {}}
+    autumn = {**base, 'fingerprint': 'autumn', 'semester': 'осень'}
+    spring = {**base, 'fingerprint': 'spring', 'semester': 'весна'}
+    storage.save_schedule(autumn)
+    storage.save_schedule(spring)
+    assert storage.load_schedule('autumn') == autumn
+    assert storage.load_schedule('spring') == spring

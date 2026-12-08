@@ -86,3 +86,15 @@ button:focus-visible {outline:2px solid var(--rh-text)!important; outline-offset
 }
 /* Leave room for Streamlit's sidebar toggle in its fixed header. */
 [data-testid='stMainBlockContainer'] {padding-top:64px;}
+/* Statistics keeps charts readable when the sidebar leaves little content width. */
+.st-key-statistics_dashboard [data-testid='stHorizontalBlock']:has([data-testid='stMetric']) {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+@media (max-width: 1050px) {
+  .st-key-statistics_dashboard [data-testid='stHorizontalBlock']:not(:has([data-testid='stMetric'])) {
+    flex-wrap: wrap;
+  }
+  .st-key-statistics_dashboard [data-testid='stHorizontalBlock']:not(:has([data-testid='stMetric'])) > [data-testid='stColumn'] {
+    width: 100%; flex: 1 1 100%; min-width: 0;
+  }
+}

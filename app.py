@@ -5,10 +5,12 @@ import json
 import os
 import pandas as pd
 import streamlit as st
-from core import DAYS, KINDS, EXCLUDED, parse_files, lessons_for_weeks, solve_week
+from core import DAYS, KINDS, EXCLUDED, parse_files, lessons_for_weeks, solve_week, planning_conflicts
 import storage
 import scs
-from datetime import datetime
+from schedule_ui import schedule_filters
+from statistics_view import display_statistics
+from datetime import datetime, date, timedelta
 from zoneinfo import ZoneInfo
 from urllib.error import URLError
 
@@ -18,7 +20,7 @@ st.html('<style>' + (ROOT / 'ui.css').read_text() + '</style>')
 st.html('<header class="rh-header"><div><h1>Ритм · расписание занятий</h1>'
         '<p>Нагрузки, пожелания преподавателей и планирование семестра</p></div>'
         '<span class="rh-meta">СарФТИ / учебное планирование</span></header>')
-page = st.radio('Раздел', ['Нагрузки', 'Пожелания преподавателей', 'Оптимизация', 'Расписание'],
+page = st.radio('Раздел', ['Расписание', 'Нагрузки', 'Статистика', 'Пожелания преподавателей', 'Оптимизация'],
                 horizontal=True, label_visibility='collapsed', key='page_navigation')
 
 with st.sidebar:
@@ -60,8 +62,10 @@ try:
 except (ValueError, UnicodeError, OSError) as exc:
     st.error(str(exc)); st.stop()
 with st.sidebar:
-    semesters = sorted({r['Семестр'] for r in rows})
-    semester = st.selectbox('Семестр', semesters, index=semesters.index('осень') if 'осень' in semesters else 0)
+    academic_year = st.selectbox('Учебный год', ['2026–2027'])
+    semester_number = st.selectbox('Семестр', [1, 2],
+                                   format_func=lambda value: '1-й · осень 2026' if value == 1 else '2-й · весна 2027')
+    semester = {1: 'осень', 2: 'весна'}[semester_number]
     weeks = st.number_input('Учебных недель', 1, 30, 16)
     days = st.slider('Дней в неделе', 1, 6, 6)
     periods = st.slider('Пар в день', 1, 8, 6)
@@ -70,6 +74,9 @@ with st.sidebar:
 
 selected = [r for r in rows if r['Семестр'] == semester]
 teachers = sorted({r['Преподаватель'] for r in selected})
+groups = sorted({r['Группа'] for r in selected})
+if not selected:
+    st.info('В источнике нет нагрузки для выбранного семестра.'); st.stop()
 prefs = storage.load(semester)
 # Optional authentication: administrators set a password and teacher-token mapping.
 admin_password = os.environ.get('SCHEDULE_ADMIN_PASSWORD', '')
@@ -95,13 +102,20 @@ else:
     st.sidebar.caption('Локальный режим · без пароля')
 
 fingerprint = hashlib.sha256(json.dumps(["joint-model-v3",selected,streams,prefs,weeks,days,periods,hours],ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+if 'result' not in st.session_state or st.session_state['result'].get('fingerprint') != fingerprint:
+    saved_schedule = storage.load_schedule(fingerprint)
+    if saved_schedule is not None:
+        st.session_state['result'] = saved_schedule
+    else:
+        st.session_state.pop('result', None)
+
 planning_error = None
 try:
     lesson_weeks = scs.build_lessons(selected, streams, weeks, hours) if streams else lessons_for_weeks(selected, weeks, hours)
 except ValueError as exc:
     planning_error = str(exc)
     lesson_weeks = []
-if page != 'Пожелания преподавателей':
+if page not in ('Пожелания преподавателей', 'Расписание', 'Статистика'):
     a,b,c,d = st.columns(4)
     a.metric('Групп',len({r['Группа'] for r in selected}))
     b.metric('Преподавателей',len(teachers))
@@ -120,6 +134,10 @@ if page == 'Нагрузки':
     if warnings:
         with st.expander(f'Предупреждения импорта ({len(warnings)})'):
             for warning in warnings: st.write(warning)
+
+elif page == 'Статистика':
+    with st.container(key='statistics_dashboard'):
+        display_statistics(selected, weeks, semester_number, academic_year, ROOT)
 
 elif page == 'Пожелания преподавателей':
     st.subheader('Когда удобно проводить занятия?')
@@ -167,7 +185,7 @@ elif page == 'Оптимизация':
     st.write('Обязательные условия: преподаватель и каждая подгруппа не могут находиться на двух занятиях одновременно. Запрещённое время не используется. Полная группа занимает обе подгруппы.')
     st.info('Занятия заранее равномерно распределяются по учебным неделям, затем оптимизируется время внутри каждой недели. Это ограничивает поиск: при неудаче попробуйте изменить число недель или ограничения. Глобальный оптимум всего семестра не гарантируется.')
     col1,col2,col3 = st.columns(3)
-    max_daily = col1.number_input('Максимум пар у группы за день',1,8,min(5,periods))
+    max_daily = col1.number_input('Максимум пар у группы за день',1,8,min(6,periods))
     rooms = col2.number_input('Доступных аудиторий (0 — не учитывать)',0,100,0)
     seconds = col3.number_input('Лимит поиска на неделю, секунд',1,60,20 if streams else 5)
     st.markdown('#### Штрафы за окна и поздние пары')
@@ -182,24 +200,48 @@ elif page == 'Оптимизация':
     st.caption('Рассчитываются совместно все группы выбранного семестра. Потоки SCS занимают один слот преподавателя и аудитории для всех групп участников.')
     if planning_error:
         st.error(planning_error)
-    if st.button('Оптимизировать расписание',type='primary', disabled=planning_error is not None):
+    capacity_errors = [
+        {'Неделя': w + 1, 'Причина': message}
+        for w, lessons in enumerate(lesson_weeks)
+        for message in planning_conflicts(lessons, prefs, days, periods, max_daily, rooms)
+    ]
+    if capacity_errors:
+        st.error('Для выбранных параметров не хватает слотов. Увеличение времени поиска это не исправит.')
+        st.write(capacity_errors[0]['Причина'])
+        st.info('Увеличьте число учебных дней или пар в день, измените распределение нагрузки по неделям '
+                'или уточните ограничения. Дневной лимит группы и лимит аудиторий также могут ограничивать расчёт.')
+        with st.expander(f'Причины по неделям ({len(capacity_errors)})'):
+            st.dataframe(pd.DataFrame(capacity_errors), hide_index=True, width='stretch')
+    if st.button('Оптимизировать расписание',type='primary', disabled=planning_error is not None or bool(capacity_errors)):
         all_rows, statuses, failed = [], [], []
         bar = st.progress(0, text='Подготовка модели…')
+        st.caption(f'Расчёт может занять около {weeks * seconds // 60} мин. плюс подготовка моделей. Оставьте страницу открытой.')
         for w, lessons in enumerate(lesson_weeks):
+            bar.progress(w/weeks, text=f'Рассчитываем неделю {w+1}/{weeks}…')
             result = solve_week(lessons,prefs,days,periods,max_daily,rooms,seconds,group_gap_weight,teacher_gap_weight,late_weight)
             statuses.append({'Неделя':w+1, 'Статус':result['status'], 'Штраф':result.get('objective'), 'Нижняя граница':result.get('bound'), 'Окна подгрупп':result.get('group_gaps'), 'Окна преподавателей':result.get('teacher_gaps'), 'Поздние пары':result.get('late_lessons')})
             all_rows += [{**r,'Неделя':w+1} for r in result['rows']]
             if result.get('error'): failed.append(f'Неделя {w+1}: {result["error"]}')
             bar.progress((w+1)/weeks,text=f'Рассчитано недель: {w+1}/{weeks}')
-        st.session_state['result'] = {'rows':all_rows,'statuses':statuses,'failed':failed,'fingerprint':fingerprint,'semester':semester,'settings':{'max_daily':max_daily,'rooms':rooms,'seconds':seconds,'group_gap_weight':group_gap_weight,'teacher_gap_weight':teacher_gap_weight,'late_weight':late_weight}}
+        st.session_state['result'] = {'rows':all_rows,'statuses':statuses,'failed':failed,'fingerprint':fingerprint,'semester':semester,'academic_year':academic_year,'settings':{'max_daily':max_daily,'rooms':rooms,'seconds':seconds,'group_gap_weight':group_gap_weight,'teacher_gap_weight':teacher_gap_weight,'late_weight':late_weight}}
         if failed:
-            st.error('Полное расписание не построено. Увеличьте доступное время, дневной лимит или лимит поиска. Частичный результат не выдаётся как готовое расписание.')
+            st.error('Полное расписание не построено. INFEASIBLE означает конфликт ограничений: увеличение времени поиска не поможет. UNKNOWN означает, что решатель не успел найти вариант: увеличьте лимит поиска. Причины указаны по неделям.')
             for failure in failed: st.write(failure)
-        else: st.success('Расписание готово. Откройте раздел «Расписание».')
+        else:
+            storage.save_schedule(st.session_state['result'])
+            st.success('Расписание готово и сохранено. Откройте раздел «Расписание».')
         st.dataframe(pd.DataFrame(statuses),hide_index=True)
 
 elif page == 'Расписание':
-    st.subheader('Расписание семестра')
+    st.subheader(f'Расписание · {semester_number}-й семестр · {academic_year}')
+    with st.sidebar.expander('Календарь семестра'):
+        semester_start = st.date_input('Первый понедельник семестра',
+                                       value=date(2026, 8, 31) if semester_number == 1 else date(2027, 2, 1),
+                                       key=f'semester_start_{semester_number}', format='DD.MM.YYYY')
+        st.caption('Даты недель идут подряд. Каникулы и переносы не учитываются. Для весны начало предварительно задано 01.02.2027 — при необходимости измените его.')
+    if semester_start.weekday() != 0:
+        st.error('Дата начала первой недели должна быть понедельником. Исправьте её в «Календаре семестра».'); st.stop()
+    group, week, teacher = schedule_filters(groups, teachers, weeks, 'top', default_group=groups[0] if groups else 'Все', semester_start=semester_start)
     result = st.session_state.get('result')
     if not result:
         st.info('Сначала выполните расчёт в разделе «Оптимизация».'); st.stop()
@@ -211,12 +253,8 @@ elif page == 'Расписание':
     df = pd.DataFrame(result['rows'])
     if df.empty:
         st.info('В этом семестре нет аудиторных занятий.'); st.stop()
-    st.caption(f'Семестр: {result["semester"]}. Параметры расчёта: {result["settings"]}. OPTIMAL — доказан оптимум недели; FEASIBLE — найден допустимый вариант.')
-    st.metric('Занятий в удобное время', f'{(df["Предпочтение"] == "Удобно").mean():.0%}')
-    x,y,z = st.columns(3)
-    week = x.selectbox('Учебная неделя', range(1,weeks+1))
-    group = y.selectbox('Фильтр группы',['Все']+sorted(df['Группа'].unique()))
-    teacher = z.selectbox('Фильтр преподавателя',['Все']+sorted(df['Преподаватель'].unique()))
+    week_start = semester_start + timedelta(weeks=week - 1)
+    st.caption(f'Готовое расписание · {group if group != "Все" else "все группы"} · с {week_start:%d.%m.%Y}' + (f' · {teacher}' if teacher != 'Все' else ''))
     view = df[df['Неделя']==week]
     if group != 'Все': view = view[view['Группа']==group]
     if teacher != 'Все': view = view[view['Преподаватель']==teacher]
@@ -225,10 +263,14 @@ elif page == 'Расписание':
         row = {'Пара':p}
         for day in DAYS[:days]:
             slots = view[(view['День']==day)&(view['Пара']==p)]
-            row[day] = '\n\n'.join(f'{r["Группа"]} · {r["Предмет"]} ({r["Вид"]}) · {r["Преподаватель"]}' for r in slots.to_dict('records')) or '—'
+            day_date = week_start + timedelta(days=DAYS.index(day))
+            row[f'{day} · {day_date:%d.%m}'] = '\n\n'.join(f'{r["Группа"]} · {r["Предмет"]} ({r["Вид"]}) · {r["Преподаватель"]}' for r in slots.to_dict('records')) or '—'
         calendar.append(row)
     st.dataframe(pd.DataFrame(calendar),hide_index=True,width="stretch",row_height=100)
     columns = ['Неделя','День','Пара','Группа','Подгруппа','Предмет','Вид','Преподаватель','Часы','Предпочтение','Источник']
-    st.dataframe(view[columns],hide_index=True,width="stretch")
+    if view.empty:
+        st.info('Для выбранной группы, недели и преподавателя занятий нет. Измените фильтры.')
+    with st.expander('Занятия списком'):
+        st.dataframe(view[columns],hide_index=True,width="stretch")
     st.download_button('Скачать весь семестр · CSV',df[columns].to_csv(index=False,sep=';').encode('utf-8-sig'),file_name='schedule.csv',mime='text/csv')
     with st.expander('Качество решения по неделям'): st.dataframe(pd.DataFrame(result['statuses']),hide_index=True)

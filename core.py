@@ -68,7 +68,38 @@ def lessons_for_weeks(rows, weeks, hours=2):
     return result
 
 
+def planning_conflicts(lessons, preferences, days=6, periods=6, max_daily=5, rooms=0):
+    """Necessary capacity checks; an empty list does not prove feasibility."""
+    teacher_load, group_load = defaultdict(int), defaultdict(int)
+    for lesson in lessons:
+        teacher_load[lesson['Преподаватель']] += 1
+        members = {m['Группа'] for m in lesson.get('Участники', [{'Группа': lesson['Группа']}])}
+        for group in members:
+            for subgroup in ([lesson['Подгруппа']] if lesson['Подгруппа'] else [1, 2]):
+                group_load[group, subgroup] += 1
+    errors = []
+    for teacher, count in sorted(teacher_load.items()):
+        available = sum(preferences.get(teacher, {}).get(f'{d}:{p}', 'Можно') != 'Нельзя'
+                        for d in range(days) for p in range(periods))
+        if count > available:
+            errors.append(f'Преподаватель {teacher}: нужно {count} пар, доступно {available} слотов '
+                          f'({days} дн. × {periods} пар с учётом запретов). Не хватает {count - available}.')
+    capacity = days * min(periods, max_daily)
+    for (group, subgroup), count in sorted(group_load.items()):
+        if count > capacity:
+            errors.append(f'Группа {group}, подгруппа {subgroup}: нужно {count} пар, '
+                          f'доступно {capacity} ({days} дн. × лимит {min(periods, max_daily)} пар). '
+                          f'Не хватает {count - capacity}.')
+    if rooms and len(lessons) > days * periods * rooms:
+        errors.append(f'Аудитории: нужно {len(lessons)} занятий, доступно {days * periods * rooms} '
+                      f'слотов ({rooms} ауд. × {days} дн. × {periods} пар).')
+    return errors
+
+
 def solve_week(lessons, preferences, days=6, periods=6, max_daily=5, rooms=0, seconds=5, group_gap_weight=100, teacher_gap_weight=100, late_weight=150):
+    conflicts = planning_conflicts(lessons, preferences, days, periods, max_daily, rooms)
+    if conflicts:
+        return {'status': 'INFEASIBLE', 'rows': [], 'error': ' '.join(conflicts), 'conflicts': conflicts}
     model = cp_model.CpModel()
     teachers, groups, daily, room_slots = defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(list)
     variables, costs = {}, []
